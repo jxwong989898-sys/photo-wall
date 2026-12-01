@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Photo Wall</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; }
+  body { background:radial-gradient(circle at 50% 30%,#2b2466,#0c0a1f 75%); color:#fff;
+         font-family:system-ui,"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { position:fixed; top:0; left:0; right:0; height:10vh; display:flex; align-items:center;
+           justify-content:space-between; padding:0 2vw; z-index:5; }
+  h1 { font-size:4vh; letter-spacing:.05em; }
+  #count { font-size:3vh; background:#ffffff1a; padding:.8vh 1.6vw; border-radius:99px; }
+  #count b { font-size:4vh; color:#ffd86b; display:inline-block; }
+  #count b.bump { animation:bump .5s; }
+  @keyframes bump { 40% { transform:scale(1.5); } }
+  #wall { position:fixed; inset:0; }
+  .card { position:absolute; left:0; top:0; transition:transform .9s cubic-bezier(.34,1.3,.64,1),
+          width .9s, height .9s, opacity .6s; }
+  .float { width:100%; height:100%; animation:float var(--dur) ease-in-out var(--delay) infinite alternate; }
+  @keyframes float { from { transform:translate(-5px,-6px) rotate(calc(var(--tilt) - 1deg)); }
+                     to   { transform:translate(5px,6px)  rotate(calc(var(--tilt) + 1deg)); } }
+  .card img { display:block; width:100%; height:100%; object-fit:contain; background:#fff;
+              border:.6vh solid #fff; border-radius:1vh; box-shadow:0 1vh 3vh #0009; }
+  .card.hero { z-index:20; }
+  .card.hero .float { animation:none; }
+  .card.hero img { box-shadow:0 0 6vh #ffd86b; }
+  #dim { position:fixed; inset:0; background:#0008; z-index:15; opacity:0; pointer-events:none; transition:opacity .4s; }
+  #dim.on { opacity:1; }
+  #status { position:fixed; top:10vh; left:50%; transform:translateX(-50%); background:#b42318; padding:8px 16px;
+            border-radius:8px; z-index:40; }
+  #status:empty { display:none; }
+  #qr { position:fixed; right:1.5vw; bottom:2vh; width:17vh; background:#fff; color:#222; z-index:10;
+        border-radius:1.5vh; padding:1.2vh; text-align:center; font-size:1.7vh; font-weight:700; }
+  #qrcode { margin-bottom:.8vh; } #qrcode img, #qrcode canvas { width:100% !important; height:auto !important; }
+  #panel { position:fixed; left:1.5vw; bottom:2vh; z-index:30; display:flex; gap:8px; flex-wrap:wrap; max-width:75vw; }
+  button, label.btn { background:#ffffff22; color:#fff; border:1px solid #ffffff55; border-radius:8px;
+        padding:8px 14px; font-size:14px; cursor:pointer; font-family:inherit; }
+  button:hover, label.btn:hover { background:#ffffff44; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📸 Live Photo Wall</h1>
+  <div id="count">已收到 <b id="num">0</b> 张照片</div>
+</header>
+<div id="wall"></div>
+<div id="dim"></div>
+<div id="status"></div>
+<div id="qr"><div id="qrcode"></div>扫码上传照片</div>
+<div id="panel">
+  <button id="full">全屏</button>
+  <span style="align-self:center;opacity:.6;font-size:13px">按 H 隐藏按钮</span>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+const MAX_VISIBLE = 24;          // 屏幕同时最多几张
+const wall = document.getElementById('wall');
+const all = [];                  // 全部照片
+const visible = [];              // 屏幕上的照片
+const queue = [];                // 等待登场
+let busy = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const rand = (a, b) => a + Math.random() * (b - a);
+
+/* ---------- 排版 ---------- */
+function layout() {
+  const n = visible.length; if (!n) return;
+  const top = innerHeight * .11, areaW = document.getElementById('qr').offsetLeft - innerWidth * .02, areaH = innerHeight * .88 - top;
+  // areaW 已扣掉右边 QR code 的位置
+  let best;
+  for (let cols = 1; cols <= 12; cols++) {          // 找出能让照片最大的行列数
+    const rows = Math.ceil(n / cols);
+    const cw = areaW / cols, ch = areaH / rows, size = Math.min(cw, ch * 1.1);
+    if (!best || size > best.size) best = { cols, rows, cw, ch, size };
+  }
+  const { cols, rows, cw, ch } = best;
+  visible.forEach((p, i) => {
+    if (p.hero) return;
+    const row = Math.floor(i / cols), inRow = row === rows - 1 ? n - row * cols : cols;
+    const offset = (areaW - inRow * cw) / 2 + innerWidth * .01;
+    let bw = cw * .92, bh = ch * .9;
+    let w = Math.min(bw, bh * p.ratio), h = w / p.ratio;
+    let left = offset + (i % cols) * cw + (cw - w) / 2;
+    const y = top + row * ch + (ch - h) / 2;
+    place(p, left, y, w, h);
+  });
+}
+function place(p, x, y, w, h) {
+  Object.assign(p.el.style, { width: w + 'px', height: h + 'px', transform: `translate(${x}px,${y}px)` });
+}
+
+function makeCard(p) {
+  const el = document.createElement('div'); el.className = 'card';
+  el.innerHTML = '<div class="float"><img alt=""></div>';
+  el.querySelector('img').src = p.src;
+  const f = el.firstChild.style;
+  f.setProperty('--tilt', rand(-3, 3) + 'deg');
+  f.setProperty('--dur', rand(2.5, 4.5) + 's');
+  f.setProperty('--delay', -rand(0, 4) + 's');
+  p.el = el;
+}
+
+function heroBox(p, i = 0, k = 1) {   // 一次 k 张时并排
+  const slot = innerWidth * (k > 1 ? .96 / k : .7), left = (innerWidth - slot * k) / 2;
+  const w = Math.min(slot * .94, innerHeight * .72 * p.ratio), h = w / p.ratio;
+  return [left + i * slot + (slot - w) / 2, (innerHeight - h) / 2 + innerHeight * .03, w, h];
+}
+const dim = on => document.getElementById('dim').classList.toggle('on', on);
+function updateCount() {
+  const num = document.getElementById('num');
+  if (+num.textContent === all.length) return;
+  num.textContent = all.length; num.classList.remove('bump'); void num.offsetWidth; num.classList.add('bump');
+}
+
+function removeCard(p) {
+  const el = p.el; el.style.opacity = 0;
+  setTimeout(() => el.remove(), 600);
+  p.el = null; p.lastShown = Date.now();
+}
+
+/* ---------- 新照片登场 ---------- */
+function takeSlot(p) {
+  p.since = Date.now();
+  if (visible.length < MAX_VISIBLE) return visible.push(p);
+  const old = visible.filter(v => !v.hero).sort((a, b) => a.since - b.since)[0];
+  const i = visible.indexOf(old);
+  removeCard(old); visible[i] = p;
+}
+async function pump() {
+  if (busy) return; busy = true;
+  while (queue.length) {
+    // 排队多时一次 pop 3–5 张
+    const backlog = queue.length;
+    const k = backlog > 20 ? 5 : backlog > 10 ? 4 : backlog > 5 ? 3 : 1;
+    const hold = k > 1 ? 2200 : backlog > 3 ? 2000 : 3000;
+    const batch = queue.splice(0, k);
+    batch.forEach((p, i) => {
+      p.hero = true; takeSlot(p); all.push(p);
+      makeCard(p); p.el.classList.add('hero');
+      p.el.style.transition = 'none'; place(p, ...heroBox(p, i, batch.length)); wall.appendChild(p.el);
+      p.el.firstChild.firstChild.animate(
+        [{ transform:'scale(.1)', opacity:0 }, { transform:'scale(1.08)', opacity:1, offset:.7 }, { transform:'scale(1)' }],
+        { duration: 550, delay: i * 120, fill:'backwards', easing:'ease-out' });
+    });
+    dim(true); updateCount(); layout();
+    await wait(hold);
+    batch.forEach(p => { p.hero = false; if (p.el) { p.el.style.transition = ''; p.el.classList.remove('hero'); } });
+    dim(false); layout();
+    await wait(300);
+  }
+  busy = false;
+}
+
+/* ---------- 让每张照片都有机会出现 ---------- */
+setInterval(() => {                                  // 换位置
+  if (busy || visible.length < 4) return;
+  for (let k = 0; k < 2; k++) {
+    const a = Math.floor(Math.random() * visible.length), b = Math.floor(Math.random() * visible.length);
+    [visible[a], visible[b]] = [visible[b], visible[a]];
+  }
+  layout();
+}, 6000);
+
+setInterval(() => {                                  // 轮换：隐藏最久的照片回到屏幕
+  if (busy) return;
+  const hidden = all.filter(p => !p.el).sort((a, b) => a.lastShown - b.lastShown).slice(0, 3);
+  hidden.forEach((p, k) => setTimeout(() => {
+    if (busy || p.el) return;
+    const old = visible.filter(v => !v.hero).sort((a, b) => a.since - b.since)[0];
+    if (!old) return;
+    const i = visible.indexOf(old);
+    removeCard(old); p.since = Date.now(); visible[i] = p;
+    makeCard(p); p.el.style.opacity = 0; wall.appendChild(p.el); layout();
+    requestAnimationFrame(() => requestAnimationFrame(() => p.el && (p.el.style.opacity = 1)));
+  }, k * 700));
+}, 5000);
+
+setInterval(async () => {                            // Spotlight
+  if (busy || visible.length < 6) return;
+  busy = true;
+  const p = visible[Math.floor(Math.random() * visible.length)];
+  p.hero = true; p.el.classList.add('hero'); dim(true); place(p, ...heroBox(p));
+  await wait(2800);
+  p.hero = false; p.el && p.el.classList.remove('hero'); dim(false); layout();
+  busy = false; pump();
+}, 13000);
+
+/* ---------- 实时数据：每 5 秒读一次已通过的照片 ---------- */
+const status = t => document.getElementById('status').textContent = t;
+let db, firstLoad = true;
+function dropGone(ids) {                              // admin 下墙或删除的照片
+  for (const list of [queue, all, visible]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (ids.has(list[i].id)) continue;
+      const [p] = list.splice(i, 1);
+      if (list === visible && p.el) removeCard(p);
+    }
+  }
+}
+async function sync() {
+  try {
+    const { data, error } = await db.from('photos').select('id,path,ratio')
+      .eq('approved', true).order('approved_at', { ascending: true }).limit(1000);
+    if (error) throw error;
+    status('');
+    const ids = new Set(data.map(d => d.id));
+    dropGone(ids);
+    const known = new Set([...all, ...queue].map(p => p.id));
+    const fresh = data.filter(d => !known.has(d.id))
+      .map(d => ({ id: d.id, ratio: d.ratio, src: photoUrl(db, d.path), lastShown: 0 }));
+    if (firstLoad) {                                  // 刷新页面时，旧照片直接上墙
+      all.push(...fresh);
+      fresh.slice(-MAX_VISIBLE).forEach(p => { p.since = Date.now(); visible.push(p); makeCard(p); wall.appendChild(p.el); });
+      firstLoad = false;
+    } else {
+      await Promise.all(fresh.map(p => new Promise(r => {      // 先下载好才 pop
+        const img = new Image(); img.onload = img.onerror = r; img.src = p.src; setTimeout(r, 8000);
+      })));
+      queue.push(...fresh);
+    }
+    updateCount(); layout(); pump();
+  } catch (e) {
+    status('连接不上后台，正在重试…');
+  }
+  setTimeout(sync, 5000);
+}
+if (!CONFIGURED) status('还没设置 config.js');
+else {
+  db = makeClient(false);
+  sync();
+}
+new QRCode(document.getElementById('qrcode'),
+  { text: new URL('upload.html', location.href).href, width: 512, height: 512 });
+document.getElementById('full').onclick = () =>
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'h') document.getElementById('panel').classList.toggle('hidden'); });
+addEventListener('resize', layout);
+</script>
+</body>
+</html>

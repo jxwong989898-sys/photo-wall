@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上传照片</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { min-height:100vh; background:linear-gradient(#2b2466,#0c0a1f); color:#fff; padding:24px 18px;
+         font-family:system-ui,"Microsoft YaHei",sans-serif; text-align:center; }
+  main { max-width:440px; margin:0 auto; }
+  h1 { font-size:26px; margin-bottom:6px; }
+  p { opacity:.85; margin:8px 0; line-height:1.5; }
+  .btn { display:block; width:100%; margin-top:14px; padding:16px; border:0; border-radius:14px;
+         font:700 18px system-ui; background:#ffd86b; color:#222; cursor:pointer; }
+  .btn.alt { background:#ffffff22; color:#fff; border:1px solid #ffffff55; }
+  .btn:disabled { opacity:.4; }
+  #list { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:16px; }
+  .item { position:relative; aspect-ratio:1; background:#000; border-radius:10px; overflow:hidden; }
+  .item img { width:100%; height:100%; object-fit:contain; }
+  .item button { position:absolute; top:4px; right:4px; width:28px; height:28px; border-radius:50%;
+                 border:0; background:#000b; color:#fff; font-size:16px; }
+  #msg { min-height:48px; margin-top:14px; font-weight:700; white-space:pre-line; }
+  small { display:block; opacity:.65; margin-top:16px; line-height:1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📸 上传照片</h1>
+  <p id="left"></p>
+  <label class="btn alt" id="pickLabel">选择照片 / 拍照<input id="pick" type="file" accept="image/*" multiple hidden></label>
+  <div id="list"></div>
+  <button class="btn" id="send" disabled>上传到大屏幕</button>
+  <div id="msg" role="status"></div>
+  <small>上传的照片会公开展示在活动大屏幕上。请只上传适合展示、且照片中的人同意展示的照片。</small>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+const LIMIT = 3, $ = id => document.getElementById(id);
+let picked = [], sending = false;
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+};
+function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
+    c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+}
+const device = store.get('pw_device') || uuid(); store.set('pw_device', device);
+let used = +store.get('pw_used') || 0;
+const say = t => $('msg').textContent = t;
+
+function render() {
+  const left = Math.max(0, LIMIT - used);
+  $('left').textContent = left ? `每台手机最多 ${LIMIT} 张，还可以上传 ${left} 张` : '你已经传满 3 张了，谢谢！';
+  $('pickLabel').style.display = left && !sending ? '' : 'none';
+  $('send').disabled = sending || !picked.length;
+  $('list').replaceChildren(...picked.map((p, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    const img = new Image(); img.src = p.preview; d.append(img);
+    if (!sending) {
+      const x = document.createElement('button'); x.textContent = '✕'; x.setAttribute('aria-label', '移除');
+      x.onclick = () => { picked.splice(i, 1); render(); }; d.append(x);
+    }
+    return d;
+  }));
+}
+
+// 在手机上缩小到长边 1600px，转成 JPEG
+function compress(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => reject(new Error('decode'));
+    img.onload = async () => {
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      let blob;
+      for (const q of [.82, .7, .55]) {
+        blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+        if (blob && blob.size <= 450000) break;
+      }
+      URL.revokeObjectURL(url);
+      if (!blob) return reject(new Error('encode'));
+      resolve({ blob, ratio: c.width / c.height, preview: c.toDataURL('image/jpeg', .5) });
+    };
+    img.src = url;
+  });
+}
+
+$('pick').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  const room = LIMIT - used - picked.length;
+  say(files.length > room ? `最多 3 张，多选的照片没有加入` : '');
+  for (const f of files.slice(0, Math.max(0, room))) {
+    try { const p = await compress(f); if (picked.length < LIMIT - used) picked.push(p); }
+    catch { say('有一张照片打不开，请换一张（或先截图再上传）'); }
+    render();
+  }
+};
+
+$('send').onclick = async () => {
+  if (!CONFIGURED) return say('还没设置 config.js');
+  sending = true; render();
+  const db = makeClient(false);
+  const { data: s } = await db.from('app_settings').select('uploads_open,auto_approve').single();
+  if (s && !s.uploads_open) { sending = false; render(); return say('目前暂停上传'); }
+  let done = 0; const total = picked.length;
+  while (picked.length) {
+    say(`上传中 ${done + 1} / ${total}…`);
+    const p = picked[0], path = uuid() + '.jpg';
+    try {
+      if (!p.uploaded) {
+        const up = await db.storage.from('photos').upload(path, p.blob,
+          { contentType: 'image/jpeg', cacheControl: '31536000' });
+        if (up.error) throw up.error;
+        p.uploaded = path;                       // 重试时不重复上传文件
+      }
+      const row = await db.from('photos').insert({ path: p.uploaded, ratio: p.ratio, device_id: device });
+      if (row.error) throw row.error;
+      picked.shift(); done++; used++; store.set('pw_used', used);
+    } catch (err) {
+      const m = String(err.message || err);
+      if (m.includes('DEVICE_LIMIT')) { used = LIMIT; store.set('pw_used', used); picked = []; }
+      sending = false; render();
+      return say(m.includes('DEVICE_LIMIT') ? '这台手机已经传满 3 张了'
+        : m.includes('UPLOADS_CLOSED') ? '目前暂停上传'
+        : `上传失败（成功 ${done} 张）。请检查网络，再按一次上传。`);
+    }
+  }
+  sending = false; render();
+  say('🎉 上传成功！' + (s && s.auto_approve ? '看看大屏幕！' : '\n审核通过后会出现在大屏幕'));
+};
+render();
+</script>
+</body>
+</html>
