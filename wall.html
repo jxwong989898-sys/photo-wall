@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,15 +45,15 @@
 <body>
 <header>
   <h1>📸 Live Photo Wall</h1>
-  <div id="count">已收到 <b id="num">0</b> 张照片</div>
+  <div id="count">Photos received: <b id="num">0</b></div>
 </header>
 <div id="wall"></div>
 <div id="dim"></div>
 <div id="status"></div>
-<div id="qr"><div id="qrcode"></div>扫码上传照片</div>
+<div id="qr"><div id="qrcode"></div>Scan to upload</div>
 <div id="panel">
-  <button id="full">全屏</button>
-  <span style="align-self:center;opacity:.6;font-size:13px">按 H 隐藏按钮</span>
+  <button id="full">Full screen</button>
+  <span style="align-self:center;opacity:.6;font-size:13px">Press H to hide buttons</span>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -61,22 +61,22 @@
 <script src="config.js"></script>
 <script src="common.js"></script>
 <script>
-const MAX_VISIBLE = 24;          // 屏幕同时最多几张
+const MAX_VISIBLE = 24;          // max photos on screen
 const wall = document.getElementById('wall');
-const all = [];                  // 全部照片
-const visible = [];              // 屏幕上的照片
-const queue = [];                // 等待登场
+const all = [];                  // all photos
+const visible = [];              // photos on screen
+const queue = [];                // waiting to appear
 let busy = false;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
 
-/* ---------- 排版 ---------- */
+/* ---------- Layout ---------- */
 function layout() {
   const n = visible.length; if (!n) return;
   const top = innerHeight * .11, areaW = document.getElementById('qr').offsetLeft - innerWidth * .02, areaH = innerHeight * .88 - top;
-  // areaW 已扣掉右边 QR code 的位置
+  // areaW excludes the QR code column
   let best;
-  for (let cols = 1; cols <= 12; cols++) {          // 找出能让照片最大的行列数
+  for (let cols = 1; cols <= 12; cols++) {          // pick rows/cols giving the largest photos
     const rows = Math.ceil(n / cols);
     const cw = areaW / cols, ch = areaH / rows, size = Math.min(cw, ch * 1.1);
     if (!best || size > best.size) best = { cols, rows, cw, ch, size };
@@ -108,7 +108,7 @@ function makeCard(p) {
   p.el = el;
 }
 
-function heroBox(p, i = 0, k = 1) {   // 一次 k 张时并排
+function heroBox(p, i = 0, k = 1) {   // k photos side by side
   const slot = innerWidth * (k > 1 ? .96 / k : .7), left = (innerWidth - slot * k) / 2;
   const w = Math.min(slot * .94, innerHeight * .72 * p.ratio), h = w / p.ratio;
   return [left + i * slot + (slot - w) / 2, (innerHeight - h) / 2 + innerHeight * .03, w, h];
@@ -126,7 +126,7 @@ function removeCard(p) {
   p.el = null; p.lastShown = Date.now();
 }
 
-/* ---------- 新照片登场 ---------- */
+/* ---------- New photo entrance ---------- */
 function takeSlot(p) {
   p.since = Date.now();
   if (visible.length < MAX_VISIBLE) return visible.push(p);
@@ -137,7 +137,7 @@ function takeSlot(p) {
 async function pump() {
   if (busy) return; busy = true;
   while (queue.length) {
-    // 排队多时一次 pop 3–5 张
+    // pop 3-5 at once when the queue is long
     const backlog = queue.length;
     const k = backlog > 20 ? 5 : backlog > 10 ? 4 : backlog > 5 ? 3 : 1;
     const hold = k > 1 ? 2200 : backlog > 3 ? 2000 : 3000;
@@ -159,8 +159,8 @@ async function pump() {
   busy = false;
 }
 
-/* ---------- 让每张照片都有机会出现 ---------- */
-setInterval(() => {                                  // 换位置
+/* ---------- Give every photo a turn ---------- */
+setInterval(() => {                                  // swap positions
   if (busy || visible.length < 4) return;
   for (let k = 0; k < 2; k++) {
     const a = Math.floor(Math.random() * visible.length), b = Math.floor(Math.random() * visible.length);
@@ -169,7 +169,7 @@ setInterval(() => {                                  // 换位置
   layout();
 }, 6000);
 
-setInterval(() => {                                  // 轮换：隐藏最久的照片回到屏幕
+setInterval(() => {                                  // rotate: longest-hidden photos return
   if (busy) return;
   const hidden = all.filter(p => !p.el).sort((a, b) => a.lastShown - b.lastShown).slice(0, 3);
   hidden.forEach((p, k) => setTimeout(() => {
@@ -193,10 +193,10 @@ setInterval(async () => {                            // Spotlight
   busy = false; pump();
 }, 13000);
 
-/* ---------- 实时数据：每 5 秒读一次已通过的照片 ---------- */
+/* ---------- Live data: fetch approved photos every 5 s ---------- */
 const status = t => document.getElementById('status').textContent = t;
 let db, firstLoad = true;
-function dropGone(ids) {                              // admin 下墙或删除的照片
+function dropGone(ids) {                              // photos removed or deleted by admin
   for (const list of [queue, all, visible]) {
     for (let i = list.length - 1; i >= 0; i--) {
       if (ids.has(list[i].id)) continue;
@@ -216,23 +216,23 @@ async function sync() {
     const known = new Set([...all, ...queue].map(p => p.id));
     const fresh = data.filter(d => !known.has(d.id))
       .map(d => ({ id: d.id, ratio: d.ratio, src: photoUrl(db, d.path), lastShown: 0 }));
-    if (firstLoad) {                                  // 刷新页面时，旧照片直接上墙
+    if (firstLoad) {                                  // on reload, show existing photos directly
       all.push(...fresh);
       fresh.slice(-MAX_VISIBLE).forEach(p => { p.since = Date.now(); visible.push(p); makeCard(p); wall.appendChild(p.el); });
       firstLoad = false;
     } else {
-      await Promise.all(fresh.map(p => new Promise(r => {      // 先下载好才 pop
+      await Promise.all(fresh.map(p => new Promise(r => {      // preload before pop
         const img = new Image(); img.onload = img.onerror = r; img.src = p.src; setTimeout(r, 8000);
       })));
       queue.push(...fresh);
     }
     updateCount(); layout(); pump();
   } catch (e) {
-    status('连接不上后台，正在重试…');
+    status('Cannot connect to server. Retrying…');
   }
   setTimeout(sync, 5000);
 }
-if (!CONFIGURED) status('还没设置 config.js');
+if (!CONFIGURED) status('config.js is not set up yet');
 else {
   db = makeClient(false);
   sync();

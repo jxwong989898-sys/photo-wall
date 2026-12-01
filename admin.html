@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>照片墙 Admin</title>
+<title>Photo Wall Admin</title>
 <style>
   * { box-sizing:border-box; margin:0; padding:0; }
   body { background:#f3f4f8; color:#222; padding:16px; font-family:system-ui,"Microsoft YaHei",sans-serif; }
@@ -25,20 +25,20 @@
 </style>
 </head>
 <body>
-<h1>📋 照片墙 Admin</h1>
+<h1>📋 Photo Wall Admin</h1>
 <form id="login">
   <input id="email" type="email" placeholder="Admin email" autocomplete="username" required>
-  <input id="pass" type="password" placeholder="密码" autocomplete="current-password" required>
-  <button class="ok">登录</button>
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button class="ok">Log in</button>
 </form>
 <div id="app" hidden>
   <div class="bar">
-    <button id="tabPending">待审核 (0)</button>
-    <button id="tabApproved">已上墙 (0)</button>
-    <button id="allOk" class="ok">全部通过</button>
-    <label><input type="checkbox" id="auto"> 自动通过（不审核）</label>
-    <label><input type="checkbox" id="open"> 开放上传</label>
-    <button id="logout">登出</button>
+    <button id="tabPending">Pending (0)</button>
+    <button id="tabApproved">On Wall (0)</button>
+    <button id="allOk" class="ok">Approve All</button>
+    <label><input type="checkbox" id="auto"> Auto-approve (no review)</label>
+    <label><input type="checkbox" id="open"> Allow uploads</label>
+    <button id="logout">Log out</button>
   </div>
   <div id="grid"></div>
 </div>
@@ -54,7 +54,7 @@ const say = t => $('msg').textContent = t || '';
 async function load() {
   const { data, error } = await db.from('photos').select('id,path,approved,created_at')
     .order('created_at', { ascending: false }).limit(1000);
-  if (error) return say('读取失败：' + error.message);
+  if (error) return say('Failed to load: ' + error.message);
   photos = data; render();
 }
 async function loadSettings() {
@@ -63,22 +63,22 @@ async function loadSettings() {
 }
 function render() {
   const n = photos.filter(p => p.approved).length;
-  $('tabPending').textContent = `待审核 (${photos.length - n})`;
-  $('tabApproved').textContent = `已上墙 (${n})`;
+  $('tabPending').textContent = `Pending (${photos.length - n})`;
+  $('tabApproved').textContent = `On Wall (${n})`;
   $('tabPending').className = tab ? '' : 'on'; $('tabApproved').className = tab ? 'on' : '';
   $('allOk').hidden = tab;
   const list = photos.filter(p => p.approved === tab);
   const key = tab + list.map(p => p.id).join();
-  if (key === lastKey) return;                    // 没变化就不重画，避免按错
+  if (key === lastKey) return;                    // skip redraw if unchanged
   lastKey = key;
   $('grid').replaceChildren(...list.map(p => {
     const d = document.createElement('div'); d.className = 'card';
     const img = new Image(); img.loading = 'lazy'; img.src = photoUrl(db, p.path);
     img.onclick = () => window.open(img.src, '_blank');
     const row = document.createElement('div');
-    const a = document.createElement('button'); a.textContent = tab ? '下墙' : '通过'; a.className = tab ? '' : 'ok';
+    const a = document.createElement('button'); a.textContent = tab ? 'Remove' : 'Approve'; a.className = tab ? '' : 'ok';
     a.onclick = () => setApproved([p.id], !tab);
-    const x = document.createElement('button'); x.textContent = '删除'; x.className = 'bad';
+    const x = document.createElement('button'); x.textContent = 'Delete'; x.className = 'bad';
     x.onclick = () => remove(p);
     row.append(a, x); d.append(img, row); return d;
   }));
@@ -86,30 +86,30 @@ function render() {
 async function setApproved(ids, value) {
   for (let i = 0; i < ids.length; i += 100) {
     const { error } = await db.from('photos').update({ approved: value }).in('id', ids.slice(i, i + 100));
-    if (error) say('操作失败：' + error.message);
+    if (error) say('Action failed: ' + error.message);
   }
   load();
 }
 async function remove(p) {
-  if (!confirm('永久删除这张照片？删除后无法恢复。')) return;
+  if (!confirm('Permanently delete this photo? This cannot be undone.')) return;
   const f = await db.storage.from('photos').remove([p.path]);
-  if (f.error) return say('删除失败：' + f.error.message);
+  if (f.error) return say('Delete failed: ' + f.error.message);
   const r = await db.from('photos').delete().eq('id', p.id);
-  if (r.error) say('删除失败：' + r.error.message);
+  if (r.error) say('Delete failed: ' + r.error.message);
   load();
 }
 async function saveSettings() {
   const { error } = await db.from('app_settings')
     .update({ auto_approve: $('auto').checked, uploads_open: $('open').checked }).eq('id', 1);
-  say(error ? '设置没保存：' + error.message : ''); loadSettings();
+  say(error ? 'Settings not saved: ' + error.message : ''); loadSettings();
 }
 async function enter() {
   const { data, error } = await db.rpc('is_admin');
-  if (error || !data) { await db.auth.signOut(); return say('这个账号不是管理员（见设置步骤第 3 步）'); }
+  if (error || !data) { await db.auth.signOut(); return say('This account is not an admin (see setup step 3).'); }
   say(); $('login').hidden = true; $('app').hidden = false;
   loadSettings(); load(); clearInterval(timer); timer = setInterval(load, 5000);
 }
-if (!CONFIGURED) say('还没设置 config.js');
+if (!CONFIGURED) say('config.js is not set up yet');
 else {
   db = makeClient(true);
   db.auth.getSession().then(({ data }) => data.session && enter());
@@ -117,7 +117,7 @@ else {
 $('login').onsubmit = async e => {
   e.preventDefault(); if (!db) return;
   const { error } = await db.auth.signInWithPassword({ email: $('email').value, password: $('pass').value });
-  if (error) return say('登录失败：' + error.message);
+  if (error) return say('Login failed: ' + error.message);
   $('pass').value = ''; enter();
 };
 $('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
@@ -125,7 +125,7 @@ $('tabPending').onclick = () => { tab = false; render(); };
 $('tabApproved').onclick = () => { tab = true; render(); };
 $('allOk').onclick = () => {
   const ids = photos.filter(p => !p.approved).map(p => p.id);
-  if (ids.length && confirm(`确定让 ${ids.length} 张照片全部上墙？请先看过照片。`)) setApproved(ids, true);
+  if (ids.length && confirm(`Put all ${ids.length} photos on the wall? Please review them first.`)) setApproved(ids, true);
 };
 $('auto').onchange = $('open').onchange = saveSettings;
 </script>
