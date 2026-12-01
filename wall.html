@@ -27,7 +27,7 @@
   .card.hero { z-index:20; }
   .card.hero .float { animation:none; }
   .card.hero img { box-shadow:0 0 6vh #ffd86b; }
-  #dim { position:fixed; inset:0; background:#0008; z-index:15; opacity:0; pointer-events:none; transition:opacity .4s; }
+  #dim { position:fixed; inset:0; background:#0006; z-index:15; opacity:0; pointer-events:none; transition:opacity .4s; }
   #dim.on { opacity:1; }
   #status { position:fixed; top:10vh; left:50%; transform:translateX(-50%); background:#b42318; padding:8px 16px;
             border-radius:8px; z-index:40; }
@@ -40,6 +40,27 @@
         padding:8px 14px; font-size:14px; cursor:pointer; font-family:inherit; }
   button:hover, label.btn:hover { background:#ffffff44; }
   .hidden { display:none !important; }
+  /* Blackboard theme */
+  body { background-color:#1f3a2e;
+         background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .13 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+           radial-gradient(ellipse 45% 18% at 22% 72%, #ffffff12, transparent 70%),
+           radial-gradient(ellipse 35% 25% at 74% 28%, #ffffff0f, transparent 70%),
+           radial-gradient(ellipse 60% 12% at 55% 50%, #ffffff0a, transparent 70%),
+           radial-gradient(ellipse at center, #2c5040, #172c23 90%); }
+  body::after { content:""; position:fixed; inset:0; z-index:12; pointer-events:none; border:2vh solid #8a5a2b;
+         border-image:linear-gradient(135deg,#b07a42,#6e4520 30%,#a06c36 55%,#5f3a1a 80%,#94622f) 1;
+         box-shadow:inset 0 0 0 .3vh #3d2510, inset 0 0 5vh #0009; }
+  h1, #count { font-family:"Segoe Print","Comic Sans MS","Chalkboard SE",cursive; color:#f4f4ec;
+         text-shadow:0 0 .3vh #fff8; }
+  header { top:1.5vh; padding:0 2.5vw; }
+  #count { background:transparent; border:.3vh dashed #f4f4ec99; border-radius:1vh; }
+  #qr { right:2.2vw; bottom:3.8vh; }
+  #panel { left:2.2vw; bottom:3.8vh; }
+  /* tape holding each photo on the board */
+  .float { position:relative; }
+  .float::before { content:""; position:absolute; z-index:1; top:-1vh; left:50%; width:34%; max-width:8vw; height:2.2vh;
+         background:#f3e3a8c0; box-shadow:0 .2vh .4vh #0004; transform:translateX(-50%) rotate(-3deg); }
+  .card.hero .float::before { display:none; }
 </style>
 </head>
 <body>
@@ -72,7 +93,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 /* ---------- Layout ---------- */
 function layout() {
   const n = visible.length; if (!n) return;
-  const top = innerHeight * .11, areaW = document.getElementById('qr').offsetLeft - innerWidth * .02, areaH = innerHeight * .88 - top;
+  const top = innerHeight * .11, areaW = document.getElementById('qr').offsetLeft - innerWidth * .035, areaH = innerHeight * .88 - top;
   // areaW excludes the QR code column
   let best;
   for (let cols = 1; cols <= 12; cols++) {          // pick rows/cols giving the largest photos
@@ -84,7 +105,7 @@ function layout() {
   visible.forEach((p, i) => {
     if (p.hero) return;
     const row = Math.floor(i / cols), inRow = row === rows - 1 ? n - row * cols : cols;
-    const offset = (areaW - inRow * cw) / 2 + innerWidth * .01;
+    const offset = (areaW - inRow * cw) / 2 + innerWidth * .022;
     let bw = cw * .92, bh = ch * .9;
     let w = Math.min(bw, bh * p.ratio), h = w / p.ratio;
     let left = offset + (i % cols) * cw + (cw - w) / 2;
